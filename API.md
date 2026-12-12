@@ -32,6 +32,7 @@ This document defines the planned HTTP contract. It does not imply endpoints are
 - Use PATCH for partial updates only with clearly documented semantics; use PUT only for complete replacement where safe.
 - Represent state changes as validated commands. Do not allow arbitrary status assignment in generic update requests.
 - Use a request/correlation ID (accept a validated caller ID or generate one) and return it in responses for support tracing.
+- Resolve the active gym from the authenticated context or an explicitly selected authorized gym. A route/body gym ID is only a selector and must be checked against the caller's memberships.
 
 ## Validation and error format
 
@@ -90,6 +91,30 @@ Do not expose stack traces, SQL, secrets, provider credentials, or internal impl
 - Never mark a payment paid based solely on a browser redirect/callback. Entitlement activation follows trusted verified settlement and one transactional/idempotent transition.
 - Use explicit refund commands, authorization, idempotency, provider reconciliation, and audit history.
 
+## Settings and configurable policies
+
+- Expose typed, authorized gym administration resources, for example `GET/PATCH /api/v1/gym/settings`, `GET /api/v1/gym/policies`, and draft/validate/activate policy commands under `/api/v1/gym/policies/{version}`. Final route names can be refined with the OpenAPI contract.
+- Settings APIs expose supported keys, types, validation constraints, defaults, and effective timing. Never accept arbitrary executable expressions, undocumented keys, secrets, or a client-supplied tenant context without authorization checks.
+- Changes that affect future business operations are versioned, attributed to the acting user, and effective prospectively. Return the active policy version and effective time so clients can explain behavior.
+- Maintain dedicated resources for editable catalogs and templates (plans, payment methods, attendance methods, notification templates, receipt templates) rather than stuffing all business data into a generic settings endpoint.
+- API responses must not suggest that frontend validation enforces a policy; every command is revalidated against the current authorized gym settings on the server.
+
+## Authentication identifier contract
+
+- Login accepts an explicit gym slug/context and an identifier whose type may be email or phone, plus credentials. Identifier normalization and verification are backend responsibilities.
+- Uniqueness is scoped by `(gym, identifier type, normalized value)`. The same email/phone may exist in a different gym scope. Gym login settings control enabled identifier types; do not make email globally mandatory.
+- Gym selection does not authorize access. After authentication, enforce the user's gym membership and resource permissions on every request.
+
+## Configurable lifecycle and attendance
+
+- Membership commands such as freeze/resume, renewal, cancel, or refund use explicit endpoints and validated transitions; freeze/overlap rules come from the active gym policy. The overlap default is disabled; no maximum freeze duration or refund policy is assumed until configured.
+- Attendance creation uses a supported configured method code (initial manual and QR-capable adapters). Record the method and actor; exact QR issuance and scanning mechanics can change behind the same attendance command/API boundary.
+- Payment method availability, currency, receipt template, operating hours, reminder schedule, and notification text are read from gym settings/catalogs, not fixed in frontend logic.
+
 ## OpenAPI and compatibility
 
 Generate and review OpenAPI documentation from the implemented contract. Document authentication schemes, permissions, validation, examples, rate limits, pagination, idempotency, webhook signatures, and error codes. Treat schema/contract changes as reviewed changes and keep frontend types generated or synchronized through a deliberate process.
+
+## Compatibility and configuration defaults
+
+Configuration is gym-scoped and loaded from validated settings/policies, not browser constants or deployment environment variables. Initial demonstration defaults are INR display currency, overlapping active memberships disabled, freeze capability supported with no configured maximum, manual attendance enabled with a QR-capable extension, and no reminder schedule until configured. These values are editable by an authorized gym administrator. Business operations can identify the policy version used where that helps explain a result. Gym-specific answers do not block foundation work.

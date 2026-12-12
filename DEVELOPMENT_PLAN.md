@@ -4,20 +4,24 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 ## Milestone 1 — Project Foundation
 
-- **Objective:** Establish reproducible backend/frontend foundations and developer workflows.
-- **Features:** Spring Boot and Next.js application shells, Java 25 and TypeScript configuration, formatting/linting, environment loading, health/readiness, API OpenAPI bootstrap, local PostgreSQL workflow, CI baseline.
-- **Dependencies:** Architecture, API, and database decisions in this repository; confirm supported deployment/runtime versions.
-- **Backend:** Create Spring Boot modules/package boundaries, configuration profiles, health endpoints, structured redacted logging, Flyway baseline approach, OpenAPI, test setup.
-- **Frontend:** Create Next.js shell, shared layout/design tokens, accessible UI primitives strategy, typed API client boundary, environment validation, error/loading states.
-- **Database:** Define local PostgreSQL service and migration conventions; establish migration ownership and UTC/tenant conventions. No business schema beyond necessary platform foundation.
-- **Testing:** Build/format/lint checks, basic backend context/API contract test, frontend type/lint/build check, migration startup check against PostgreSQL.
-- **Acceptance criteria:** Clean checkout can follow documented prerequisites and run both shells and PostgreSQL locally; checks run in CI; no secrets committed; no business feature implied.
+- **Objective:** Establish reproducible application shells and a configurable-system foundation without implementing gym workflows.
+- **Features:** Separate Spring Boot and Next.js shells, Java 25/TypeScript toolchain, formatting/linting, environment loading, health/readiness, OpenAPI bootstrap, Docker Compose local PostgreSQL, CI baseline, settings/policy design registry contract.
+- **Dependencies:** Repository documentation only. No gym-specific workflow or policy decision blocks this milestone. Use editable defaults and settings models to keep later feedback inexpensive.
+- **Backend:** Create one Maven-wrapper Spring Boot application with package boundaries for identity, gyms/settings/policies, people, memberships, payments, attendance, training, finance/reporting, notifications, automation, and audit. Add profiles, secure config binding, readiness/liveness, redacted structured logs, Flyway baseline, API error/correlation conventions, and OpenAPI bootstrap. Define typed policy interfaces/registry and validation contract, but do not implement business rules. Keep technical environment configuration separate from gym settings.
+- **Frontend:** Create the Next.js shell and feature-folder boundaries, shared accessible layout/design tokens, typed API client boundary, runtime environment validation, global error/loading states, and a placeholder settings navigation/contract only if useful. Do not implement business feature screens or duplicate policy logic.
+- **Database:** Add Compose service for PostgreSQL with a named local volume and health check. Establish migration naming, UTC/tenant conventions, schema validation, and a minimal platform bootstrap only if required to start. Avoid business tables until their owning milestone; reserve settings/policy records for Milestone 2/3 foundation migrations.
+- **Configuration:** Select typed gym settings versus versioned business policies; define registry key ownership, default sourcing, validation, audit/effective-date expectations, and redaction. Provide one onboarding seed for INR and overlap-disabled, while leaving reminder schedules, operating hours, freeze limits, refunds, and receipt/QR specifics unconfigured until an authorized gym administrator sets them.
+- **Toolchain decision:** Use installed Java 25 and Maven 3.9.16 with Maven Wrapper; target the current supported Spring Boot 4.2.x patch after verifying selected integrations. Use installed Node.js 24.15.0 and npm 11.12.0 (Next.js current minimum is Node 20.9); pin versions in project files. Keep the frontend package manager to npm unless a concrete need warrants pnpm. Docker Compose is the planned local database path, but Docker is not currently detected in PATH and must be installed/available before Compose can be run.
+- **Testing:** Establish build/format/lint/typecheck checks, backend context/health/API error contract check, frontend shell/build check, Flyway startup against PostgreSQL, and CI execution. Tests validate infrastructure only; no gym business feature tests yet.
+- **Acceptance criteria:** From a clean checkout, documented prerequisites reproduce backend/frontend shells and PostgreSQL locally; CI runs required checks; configuration/secrets remain separated; defaults are editable; no gym-specific business feature is implied. No app scaffold is part of this documentation task.
+- **Implementation sequence:** (1) verify current supported Spring Boot patch and Boot 4 compatibility for OpenAPI/test/payment libraries; (2) pin Java/Node/package manager and add wrappers; (3) create backend shell and configuration/security baseline; (4) create frontend shell and API boundary; (5) add local Compose database and Flyway bootstrap; (6) add CI, docs, and environment examples; (7) review fresh-clone startup and acceptance checks.
+- **Milestone 1 decisions that remain open:** exact Spring Boot maintenance patch and compatible third-party versions, Next.js maintenance patch, container image tag, CI provider, and deployment target. Resolve these during implementation from supported versions and repository capability. No gym-owner business answer is required.
 
 ## Milestone 2 — Authentication & Authorization
 
 - **Objective:** Provide secure identity access and gym-scoped authorization primitives.
 - **Features:** Login/logout, password hashing/recovery policy, access and refresh lifecycle, user status, roles/permissions for ADMIN, STAFF, TRAINER, MEMBER, gym context selection.
-- **Dependencies:** Milestone 1; decisions on session transport, email verification/recovery, and initial tenant provisioning.
+- **Dependencies:** Milestone 1; use the gym-scoped identity model and an initial configurable tenant. Choose a safe default session and recovery flow; refine identifier preference through gym settings and later owner feedback.
 - **Backend:** Spring Security configuration, auth/session use cases, token rotation/revocation, authorization policy interfaces, rate limits and audit hooks.
 - **Frontend:** Sign-in/recovery flows, protected layouts, session expiry/refresh UX, role-aware navigation without trusting UI checks.
 - **Database:** Users, gyms/tenant root, roles/permissions/assignments, refresh sessions; Flyway constraints/indexes.
@@ -28,7 +32,7 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 - **Objective:** Deliver gym setup and safe lifecycle management for staff identities.
 - **Features:** Gym profile, core user listing/invitation/activation/deactivation, role assignment, settings foundation.
-- **Dependencies:** Milestones 1–2; confirm user invitation and platform administration policy.
+- **Dependencies:** Milestones 1–2; start with gym-scoped ADMIN provisioning and invitation defaults; platform-wide operations remain a separate, later capability.
 - **Backend:** User and gym management APIs, validation, scoped role changes, audit events.
 - **Frontend:** Admin user/gym settings views, forms, filters, empty/error states.
 - **Database:** Finalize gyms, users, role assignments, settings and audit relationships; use forward migrations.
@@ -39,7 +43,7 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 - **Objective:** Establish member records and profiles.
 - **Features:** Member registration, profile view/edit, search/filtering, status lifecycle, optional portal account link.
-- **Dependencies:** Milestone 3; agree required personal data and retention/deletion policy.
+- **Dependencies:** Milestone 3; begin with minimal profile data and privacy-conscious configurable retention/anonymization; collect additional fields only when needed.
 - **Backend:** Member use cases/API, server-side search filters, authorization and audit rules.
 - **Frontend:** Registration and profile screens, accessible validation, member list and detail views.
 - **Database:** Members, gym-local identifiers, user link, unique/search indexes and soft-delete/anonymization policy.
@@ -50,7 +54,7 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 - **Objective:** Offer plans and manage a member's entitlement lifecycle.
 - **Features:** Membership plans, purchase/assignment, renewals, expiry tracking, freeze/unfreeze, discounts/coupons, cancellation rules.
-- **Dependencies:** Milestone 4; settle overlap, duration, proration, freeze, and discount policies.
+- **Dependencies:** Milestone 4; use editable plan duration/pricing; overlap defaults off; freeze supported without a maximum until configured; other policies use explicit safe defaults and are versioned for later gym feedback.
 - **Backend:** Plan/catalog and membership commands, explicit state transitions, expiry queries.
 - **Frontend:** Plan administration, member membership timeline, renewal/freeze/discount workflows.
 - **Database:** Plans, membership snapshots, lifecycle/status fields, coupon/redemption model only after rules are approved.
@@ -61,7 +65,7 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 - **Objective:** Record manual payments and securely process online payments.
 - **Features:** Cash/UPI/manual entries, Razorpay orders, payment verification, webhooks, idempotency, receipts, refunds/reconciliation.
-- **Dependencies:** Milestones 4–5; merchant account/configuration, currency/tax/receipt policy, payment and refund rules.
+- **Dependencies:** Milestones 4–5; build against a provider sandbox/mockable adapter and INR default. Live Razorpay processing requires merchant credentials; configure receipt template and refund policies when owner input is available. Tax/accounting scope is kept out until required.
 - **Backend:** Provider adapter, order/verification/webhook APIs, signature validation, durable inbox, refund workflows, reconciliation, idempotent entitlement activation.
 - **Frontend:** Checkout initiation/completion, payment history/status, staff manual payment and refund views.
 - **Database:** Payments, append-only transaction records, webhook inbox, idempotency state, receipt records if needed.
@@ -72,7 +76,7 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 - **Objective:** Record and review member visits.
 - **Features:** Staff check-in, QR check-in, eligibility checks, attendance history and basic summaries.
-- **Dependencies:** Milestones 2, 4, 5; decide QR issuance/expiry and whether inactive/expired memberships may enter.
+- **Dependencies:** Milestones 2, 4, 5; start with manual attendance and a pluggable QR-capable method. Use a documented configurable eligibility default; refine QR issuance/scan flow from demonstration feedback.
 - **Backend:** Attendance commands, QR token validation, duplicate check-in policy, scoped history API.
 - **Frontend:** Check-in desk, QR scanning/entry flow, member history and operational states.
 - **Database:** Attendance records, source/actor, partial uniqueness/index strategy.
@@ -83,7 +87,7 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 - **Objective:** Give authorized users a useful operational overview.
 - **Features:** Active members, today's attendance, upcoming expiries, revenue/payment status summaries, configurable date range.
-- **Dependencies:** Milestones 4–7; define metric meanings and revenue treatment (paid/refunded/currency/date basis).
+- **Dependencies:** Milestones 4–7; document initial metric definitions, use paid/refunded ledger data and configured currency, and keep date basis explicit; refine presentation after feedback.
 - **Backend:** Scoped aggregate/read APIs, bounded queries and cache only if measured need.
 - **Frontend:** Role-aware dashboard cards/charts, date filters, responsive loading/error states.
 - **Database:** Query/index review; optional read projections only if query evidence warrants them.
@@ -94,7 +98,7 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 - **Objective:** Manage trainers and their gym responsibilities.
 - **Features:** Trainer profile, availability/specialties as approved, member assignments, role-limited access.
-- **Dependencies:** Milestones 2–4; agree on assignment cardinality and trainer privacy/data visibility.
+- **Dependencies:** Milestones 2–4; use gym-scoped assignments and least-privilege visibility defaults, which can be refined after demonstration.
 - **Backend:** Trainer profile and assignment use cases/APIs.
 - **Frontend:** Trainer directory/details, assignments and availability views.
 - **Database:** Trainer profiles and assignment relationships, constraints/indexes.
@@ -105,7 +109,7 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 - **Objective:** Let trainers create and assign individualized plans.
 - **Features:** Exercise catalog, workout templates/items, member assignments, diet guidance/plans and version/history policy.
-- **Dependencies:** Milestone 9; confirm content format, plan revisions, and handling of sensitive dietary/health information.
+- **Dependencies:** Milestone 9; start with versioned general guidance and least-privilege access; do not collect medical/allergy data unless specifically required and reviewed.
 - **Backend:** Plan authoring/assignment APIs, ownership policy and version semantics.
 - **Frontend:** Plan editor, assignment workflow, member plan view with accessible presentation.
 - **Database:** Exercises, workout plans/items/assignments, diet plans/assignments, snapshots or versioning.
@@ -116,7 +120,7 @@ This roadmap is a sequence of reviewable milestones. Features remain planned unt
 
 - **Objective:** Record and present member progress over time.
 - **Features:** Measurements, goals/notes only if approved, trend views, trainer/member access policy.
-- **Dependencies:** Milestones 4 and 9–10; decide metric units, visibility, and retention.
+- **Dependencies:** Milestones 4 and 9–10; use documented measurement units, conservative visibility, and privacy-conscious retention defaults configurable per deployment/gym policy.
 - **Backend:** Progress recording and scoped history APIs with validation.
 - **Frontend:** Measurement entry, timeline/charts and unit-aware display.
 - **Database:** Progress records with explicit metric/unit semantics and indexes.

@@ -4,6 +4,8 @@
 
 The target is a secure, maintainable platform for gym operations, including members, memberships, payments, attendance, staff/trainers, plans, reporting, notifications, and automation. The design favors a modular monolith: one backend deployment with strong internal module boundaries, plus a separately deployed web frontend. This keeps transactions and operations manageable while leaving room to extract a module if evidence later supports it.
 
+The product is general-purpose. One gym is the initial operating scope, but gym-varying behavior belongs in validated gym settings, policy records, editable catalogs, or versioned templates. Database-seeded defaults provide a usable demonstration configuration; changing policy must not require a code change or alter historical transactions.
+
 This document describes intended architecture, not implemented behavior.
 
 ## High-level structure
@@ -14,7 +16,7 @@ Browser
         └── HTTPS, JSON REST API (/api/v1)
               └── Spring Boot modular monolith
                     ├── Identity and access
-                    ├── Gym and settings
+                    ├── Gyms, settings, and policy configuration
                     ├── People (members, trainers, staff)
                     ├── Memberships
                     ├── Payments
@@ -62,7 +64,7 @@ Introduce a `gyms` tenant root and gym-scoped memberships/roles early. Gym-owned
 
 ## Authentication architecture
 
-Use Spring Security as the backend enforcement point. Password login verifies a modern adaptive password hash. A successful login issues a short-lived signed access JWT with subject, issuer, audience, expiry, token identifier, and only the claims needed for authorization. Signing keys are externalized and rotated by key identifier. Avoid embedding mutable profile data or long-lived permissions in tokens.
+Use Spring Security as the backend enforcement point. Establish gym context by slug/subdomain or explicit selection before resolving a gym-scoped login identity; this selects scope but does not authorize access. Email and phone are supported identity types, normalized and verified as appropriate. Store them as gym-scoped login identifiers with uniqueness per `(gym, identity type, normalized value)`, separately from the user and password credential. A gym can enable either or both login methods later without changing the user key or credential model. A platform-level account, if later required, uses an explicit separate identity scope. Password login verifies a modern adaptive password hash. A successful login issues a short-lived signed access JWT with subject, issuer, audience, expiry, token identifier, and only the claims needed for authorization. Signing keys are externalized and rotated by key identifier. Avoid embedding mutable profile data or long-lived permissions in tokens.
 
 Use a revocable, rotated refresh-token/session mechanism for longer sessions; persist only a hash or equivalent non-replayable representation of refresh credentials, and revoke on logout, password change, suspicious reuse, or administrator action. Refresh tokens should be delivered in secure, HttpOnly, SameSite cookies when the chosen browser deployment permits it; protect cookie-authenticated state-changing requests against CSRF. Keep access tokens out of local storage where feasible. Define expiry, rotation, revocation, and recovery policies before implementation.
 
@@ -70,25 +72,37 @@ The frontend uses a typed API client and handles 401/403 outcomes without becomi
 
 ## Authorization architecture
 
-Start with role-based access control for ADMIN, STAFF, TRAINER, and MEMBER, and define explicit permissions/use cases rather than scattering role-name comparisons. Roles are assigned in a gym scope; platform-level operations are distinct. Combine role permissions with resource ownership and gym scope (for example, a trainer may access assigned clients, and a member only their own records). Enforce authorization in backend application/service boundaries and, where useful, method security. Test positive and negative cases for every sensitive path. Record security-sensitive changes in audit history.
+Start with role-based access control for ADMIN, STAFF, TRAINER, and MEMBER, and define explicit permissions/use cases rather than scattering role-name comparisons. Roles are assigned in a gym scope; platform-level operations are distinct. Combine role permissions with resource ownership and gym scope (for example, a trainer may access assigned clients, and a member only their own records). Enforce authorization in backend application/service boundaries and, where useful, method security. Test positive and negative cases for every sensitive path. Record security-sensitive changes in audit history. Gym owners can edit supported settings and policies, but cannot configure away platform security invariants such as tenant isolation or payment verification.
+
+## Configuration and policy model
+
+Separate three kinds of values:
+
+1. **Technical configuration and secrets:** deployment-specific endpoints, connection strings, signing keys, provider secrets, and rollout switches. Inject through environment/secret management, never through gym settings.
+2. **Gym settings:** typed operational values such as currency (seed default `INR`), IANA time zone, locale/contact data, operating hours, and enabled login, attendance, and payment methods.
+3. **Gym policies, catalogs, and templates:** validated business rules such as membership overlap/freeze options, expiry eligibility, refund workflow, reminder schedules, configurable plan prices/durations, notification templates, and receipt content. Store gym-scoped values with version/effective-time and actor audit where changes affect future actions.
+
+Implement a settings service with a registry of supported keys, type/shape validation, defaults, authorization, and update audit. Modules consume typed policy interfaces rather than reading raw keys in controllers or scattered domain code. Seed defaults as editable database configuration during setup. Do not hardcode gym prices, durations, reminder timing, opening hours, or customer-facing text. Configuration changes apply prospectively by default; purchases, payments, receipts, plans, and other historical records keep transaction-time snapshots. Membership overlap defaults to disabled; freeze is supported with no maximum duration imposed until configured; refunds are recorded without assuming approval or eligibility policy. Technical payment and entitlement transition invariants remain guarded. Avoid executable policy scripts or arbitrary expressions.
+
+Use fixed enums only for immutable technical concepts. Use validated catalog/configuration records for gym-managed choices. Important lifecycle transitions are explicit and guarded, with an extension path for new states; never accept arbitrary status edits from clients.
 
 ## Payment architecture
 
-The backend owns order creation and payment state. A provider-neutral payment application interface isolates Razorpay-specific SDK/API behavior. Store internal payment/order identifiers, amount in a fixed-precision decimal representation, ISO currency, provider references, status, and timestamps; never store card data or secret keys. Treat financial transaction history as durable and auditable.
+The backend owns order creation and payment state. A provider-neutral payment application interface isolates Razorpay-specific SDK/API behavior. Store internal payment/order identifiers, amount in a fixed-precision decimal representation, gym-configured currency (initial default INR), provider references, status, and timestamps; never store card data or secret keys. Treat financial transaction history as durable and auditable. Model each refund separately with amount, reason/reference, actor, provider status, and timestamps so partial refunds and provider progress are represented. Gym-specific eligibility/approval rules remain configurable and are not assumed. Do not overwrite original settlement details.
 
 For an online purchase: validate the membership quote server-side, create an internal pending payment and provider order, return only the required public checkout values, then verify client completion and/or provider webhook server-side. Verify webhook signatures over the raw body, persist an inbox/event reference, and process with a unique provider event/payment key inside a transaction. Duplicate delivery must produce no duplicate entitlement or ledger effect. Reconcile asynchronous state and make refund transitions explicit. Cash/UPI manual entries require authorized actor, receipt/reference details as appropriate, and audit records. Use an idempotency key for payment-creating commands and define key scope, payload mismatch behavior, and retention.
 
 ## Notification architecture
 
-Business modules request notifications through an application interface. Store notification intent/status and delivery attempts; send through provider adapters outside the request transaction. Prefer a transactional outbox so a committed business event cannot be lost between database commit and delivery. Delivery is at-least-once; use stable event/message identifiers and deduplicate where supported. Track queued, sent, failed, and retry/suppression outcomes without logging secrets or unnecessary personal data. Respect gym settings, member preferences, and applicable consent rules.
+Business modules request notifications through an application interface. Store notification intent/status and delivery attempts; send through provider adapters outside the request transaction. Prefer a transactional outbox so a committed business event cannot be lost between database commit and delivery. Delivery is at-least-once; use stable event/message identifiers and deduplicate where supported. Track queued, sent, failed, and retry/suppression outcomes without logging secrets or unnecessary personal data. Respect gym settings, member preferences, and applicable consent rules. Reminder offsets, quiet hours, and user-facing text are gym-editable policy/template data; default reminder timing is unset until configured rather than embedded in code.
 
 ## Automation architecture
 
-Begin with Spring-managed scheduled jobs for expiry reminders, payment reminders, inactive-member detection, and birthday notifications. Jobs query bounded batches, are gym-scoped, safe to retry, observable, and idempotent. Persist scheduling/delivery progress or rely on unique business/event keys so a restart does not duplicate actions. Use distributed coordination only if/when multiple application instances make overlapping execution a real concern. Keep job rules in application services and job triggers thin. Never let a scheduler silently change financial state.
+Begin with Spring-managed scheduled jobs for expiry reminders, payment reminders, inactive-member detection, and birthday notifications. Jobs query bounded batches, are gym-scoped, safe to retry, observable, and idempotent. Schedule, threshold, and quiet-hour choices are per-gym policy values; unset automation is safely inactive. Persist scheduling/delivery progress or rely on unique business/event keys so a restart does not duplicate actions. Use distributed coordination only if/when multiple application instances make overlapping execution a real concern. Keep job rules in application services and job triggers thin. Never let a scheduler silently change financial state.
 
 ## Database architecture
 
-Use PostgreSQL with Spring Data JPA/Hibernate for persistence and Flyway for ordered, reviewed migrations. Production schema changes are migration-driven; Hibernate schema generation is limited to local validation if used at all. Use foreign keys, check/unique constraints, and indexes to reinforce important invariants. Store timestamps as UTC instants (`timestamptz`), convert at presentation boundaries using gym/user time-zone settings, and store monetary amounts as fixed precision with explicit currency. Separate mutable business state from append-only payment/audit history. See [DATABASE.md](DATABASE.md) for the initial model.
+Use PostgreSQL with Spring Data JPA/Hibernate for persistence and Flyway for ordered, reviewed migrations. Production schema changes are migration-driven; Hibernate schema generation is limited to local validation if used at all. Use foreign keys, check/unique constraints, and indexes to reinforce important invariants. Store timestamps as UTC instants (`timestamptz`), convert at presentation boundaries using gym/user time-zone settings, and store monetary amounts as fixed precision with explicit currency. Separate mutable business state from append-only payment/audit history. Store gym settings/policies as validated records with defaults and version/effective-time semantics; environment variables are never a source for gym-specific policy. See [DATABASE.md](DATABASE.md) for the initial model.
 
 Keep transactions within one database and module use case when possible. Avoid lazy-loading leakage into API serialization; return explicit DTOs. Plan backup, restore, retention, and migration rollback/forward-fix procedures before production.
 
@@ -98,7 +112,7 @@ Expose JSON REST endpoints under `/api/v1`, with stable DTOs, consistent validat
 
 ## Deployment architecture
 
-Initial target: deploy the frontend and Spring Boot backend as separate artifacts, with PostgreSQL as a managed or separately operated database. Keep secrets in a deployment secret manager/environment injection, use TLS, health/readiness checks, structured redacted logs, metrics, and centralized error monitoring. Run Flyway migrations in a controlled release step with backups and a forward-compatible rollout plan. Keep local Docker Compose support optional and isolated under `docker/`; do not make a container orchestrator or cloud vendor a prerequisite for development. Stateless backend instances are preferred; persistent state belongs in PostgreSQL or a deliberate managed service.
+Initial target: deploy the frontend and Spring Boot backend as separate artifacts, with PostgreSQL as a managed or separately operated database. Keep production deployment provider-agnostic. Docker Compose is the planned local workflow for PostgreSQL and, when useful, email tooling; backend/frontend can also run from developer tools. Keep secrets in a deployment secret manager/environment injection, use TLS, health/readiness checks, structured redacted logs, metrics, and centralized error monitoring. Run Flyway migrations in a controlled release step with backups and a forward-compatible rollout plan. Keep compose definitions isolated under `docker/`; do not make a production container orchestrator or cloud vendor a prerequisite. Stateless backend instances are preferred; persistent state belongs in PostgreSQL or a deliberate managed service.
 
 ## Security architecture
 
@@ -112,3 +126,66 @@ Use layered controls: TLS, secure headers, narrow CORS, request size/time limits
 - Maintainable module ownership and API contracts.
 - Operational simplicity appropriate to a single product team and deployment.
 - Accessibility and responsive usability for staff and members.
+
+## Proposed backend module structure
+
+```text
+backend/
+├── pom.xml                         # Maven wrapper; Java 25; Spring Boot 4.2.x target
+├── mvnw / mvnw.cmd
+└── src/
+    ├── main/java/.../gym/
+    │   ├── GymManagementApplication.java
+    │   ├── shared/                  # Small cross-cutting primitives only
+    │   ├── identity/                # users, identities, credentials, sessions, RBAC
+    │   ├── gyms/                    # tenant, settings, policy registry
+    │   ├── people/                  # member, trainer, staff profiles
+    │   ├── memberships/             # plans, entitlements, freeze/renewal policy
+    │   ├── payments/                # payment/refund ledger, provider adapters, receipts
+    │   ├── attendance/              # manual/QR-capable check-in and eligibility
+    │   ├── training/                # exercises, workout/diet plans, progress
+    │   ├── finance/                 # expenses and reporting read models
+    │   ├── notifications/           # preferences, templates, delivery, outbox
+    │   ├── automation/              # scheduled rules/triggers invoking use cases
+    │   └── audit/                   # append-only audit capture/query
+    └── main/resources/
+        ├── application.yml
+        └── db/migration/            # Flyway migrations
+```
+
+Modules may organize themselves by `api`, `application`, `domain`, and `infrastructure` where useful; do not impose empty layers on simple capabilities. Modules own their writes. `shared` must not become a dumping ground. Reporting reads through module-owned query ports/views and does not own payment or membership writes.
+
+## Proposed frontend structure
+
+```text
+frontend/
+├── package.json
+├── next.config.ts
+├── tsconfig.json
+└── src/
+    ├── app/                         # routes, layouts, loading/error boundaries
+    ├── features/
+    │   ├── auth/
+    │   ├── dashboard/
+    │   ├── members/
+    │   ├── memberships/
+    │   ├── payments/
+    │   ├── attendance/
+    │   ├── trainers/
+    │   ├── training/                # workouts and diet
+    │   ├── progress/
+    │   ├── expenses/
+    │   ├── reports/
+    │   ├── notifications/
+    │   └── settings/
+    ├── components/                  # accessible shared UI composition/primitives
+    ├── lib/                          # typed API client, session and env helpers
+    ├── hooks/                        # only cross-feature hooks
+    └── styles/
+```
+
+Feature folders own their forms, schemas, queries, and local components. Use TanStack Query for server state, React Hook Form/Zod for form UX, and shared API types generated or synchronized from OpenAPI. Frontend checks improve usability; backend validation/authorization remain authoritative. Avoid a second client-side business-rules engine.
+
+## Java and Spring compatibility baseline
+
+As of 2026-12-12, Spring Boot 4.2.0 is the current stable release and official system requirements include Java 25 (supported range Java 17 through 27) and Maven 3.6.3 or later. The installed Java 25 and Maven 3.9.16 therefore need no version change. Target the supported Spring Boot 4.2.x line and pin its then-current patch during Milestone 1. Before pinning, verify OpenAPI tooling, Razorpay integration, database/test libraries, and other third-party dependencies support Boot 4 / Spring Framework 7.1. Prefer a small provider REST adapter if an SDK creates avoidable compatibility coupling. Recheck requirements at implementation: [Spring Boot system requirements](https://docs.spring.io/spring-boot/system-requirements.html), [Spring Boot releases](https://docs.spring.io/spring-boot/).

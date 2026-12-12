@@ -11,6 +11,8 @@ Build a production-quality Gym Management & Automation Platform for real gym ope
 - Organize backend code by business capability, with clear API/application/domain/infrastructure responsibilities. Modules communicate through intentional interfaces and application services, not by reaching into another module's persistence internals.
 - Keep transport DTOs, domain rules, and persistence models distinct where that separation prevents coupling. Avoid abstraction layers without a real use case.
 - Treat gym/tenant scope as a first-class authorization and data-isolation concern. Every gym-owned record and query must be scoped to an authorized gym. Never rely on a client-supplied gym identifier alone.
+- Keep gym-varying policies and operational choices in validated, gym-scoped configuration or editable catalog data. A database default can provide a sensible starting point; do not bury prices, durations, reminder schedules, opening hours, notification copy, or policy values in code.
+- Give configuration keys a typed meaning, validation, safe defaults, audit history, and clear effective-date behavior. Configuration changes must not silently rewrite historical purchases, receipts, or payment records.
 - Use PostgreSQL as the source of truth. Evolve schema through reviewed Flyway migrations; do not use automatic schema mutation in production.
 - Keep payment ledger and audit history durable. Prefer explicit lifecycle/status fields and append-only transaction/event records over destructive updates.
 - Make scheduled jobs, webhook processing, and payment commands retry-safe and idempotent.
@@ -65,4 +67,5 @@ Build a production-quality Gym Management & Automation Platform for real gym ope
 - Prefer a well-structured modular monolith over premature microservices, event brokers, distributed caches, or orchestration platforms.
 - Introduce queues, external search, or additional infrastructure only when a defined workload or reliability requirement calls for them.
 - Keep interfaces and extension points proportional to present requirements. Avoid speculative generic frameworks and duplicate sources of truth.
+- Use enums only for fixed technical concepts. Represent gym-editable lists and policies in validated data/configuration. Keep important lifecycle transitions explicit and extensible rather than allowing arbitrary status edits.
 - Revisit architecture decisions when evidence changes; document the reason and migration path for consequential changes.

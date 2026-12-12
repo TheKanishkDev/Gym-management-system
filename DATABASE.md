@@ -4,7 +4,7 @@
 
 This is a candidate relational model for implementation planning, not a migration or final schema. PostgreSQL is the source of truth. Use UUID primary keys for externally referenced records, foreign keys for relationships, Flyway migrations for schema evolution, and explicit constraints for invariants. Tenant-owned rows include `gym_id` or belong unambiguously to a gym-owned parent. Application queries must always enforce tenant scope.
 
-Common conventions for mutable tables: `created_at` and `updated_at` as `timestamptz` in UTC; `created_by`/`updated_by` where traceability is useful; explicit status columns with constrained values; optimistic locking (`version`) on concurrently edited aggregates where needed. Add `deleted_at` only where reversible user-facing soft deletion is appropriate. Do not soft-delete payment transactions, audit events, or immutable provider event records. Retention and privacy deletion may require anonymization or restricted archival rather than indiscriminate soft deletion.
+Common conventions for mutable tables: `created_at` and `updated_at` as `timestamptz` in UTC; `created_by`/`updated_by` where traceability is useful; stable technical lifecycle codes stored as constrained text/reference values rather than PostgreSQL enums; optimistic locking (`version`) on concurrently edited aggregates where needed. Add `deleted_at` only where reversible user-facing soft deletion is appropriate. Do not soft-delete payment/refund transactions, issued receipts, audit events, or immutable provider event records. Retention and privacy deletion may require anonymization or restricted archival rather than indiscriminate soft deletion.
 
 Store money as `numeric(12,2)` (or a precision selected for supported currencies) plus ISO 4217 currency; never floating point. Model dates of birth as `date`; operational times as UTC instants and apply the gym's IANA time zone at boundaries. Avoid storing derived balances/statuses unless they are maintained consistently and have a clear read-performance need.
 
@@ -13,33 +13,41 @@ Store money as `numeric(12,2)` (or a precision selected for supported currencies
 ### `gyms` (required tenant root)
 
 - Purpose: gym/business tenant and its operational context.
-- Fields: `id`, `name`, normalized `slug` or external code, `status`, `time_zone`, contact details as needed, timestamps, optional `deleted_at`.
+- Fields: `id`, `name`, normalized `slug` or external code, `status`, contact details as needed, timestamps, optional `deleted_at`. Operational time zone and locale live in `gym_settings` to avoid duplicate sources of truth.
+- Defaults: initial onboarding seeds currency `INR`; time zone and other operational settings are initialized and editable per gym.
 - Keys/constraints: primary key `id`; unique normalized slug (global or explicitly scoped); validate IANA time-zone value in application.
 - Indexes: unique slug; status if used for administration/search.
 - Lifecycle: `active`, `suspended`, `closed`; preserve historical relationships when closed.
 
 ### `users`
 
-- Purpose: login identity, independent of a member/trainer/staff profile.
-- Fields: `id`, normalized `email` (or chosen login identifier), `password_hash`, `status`, `email_verified_at`, `last_login_at`, timestamps, optional `deleted_at`/anonymization marker.
-- Keys/constraints: primary key; unique normalized email (global identity). If the product allows the same email to identify distinct people per gym, decide that policy before implementation rather than weakening uniqueness ad hoc.
-- Indexes: unique normalized email; status.
-- Security: never store plaintext passwords or password reset secrets.
+- Purpose: login principal, independent of gym-specific identity details and member/trainer/staff profiles.
+- Fields: `id`, `status`, `last_login_at`, timestamps, optional `anonymized_at`.
+- Keys/constraints: primary key. Email and phone are not global user keys; the same contact can identify distinct accounts in different gym scopes.
+- Indexes: status where useful. Never store plaintext passwords or raw reset/verification secrets.
+
+### `user_gym_memberships`, `user_identities`, `user_credentials`
+
+- Purpose: separate the principal, tenant relationship, changeable login identifiers, and secret credential.
+- `user_gym_memberships`: `id`, `gym_id`, `user_id`, status, joined/closed times, timestamps. Unique `(gym_id, user_id)` and `(id, gym_id)` for composite tenant foreign keys; index `(user_id, status)`.
+- `user_identities`: `id`, `gym_id`, `user_gym_membership_id`, `identity_type` (`email` or `phone`), normalized/display value, verified/primary flags, status, timestamps. Unique `(gym_id, identity_type, normalized_value)`; index `(gym_id, user_gym_membership_id, status)`. A composite FK to `(user_gym_membership_id, gym_id)` prevents cross-gym identity attachment. Verification tokens are stored separately as hashes with expiry/consumption time.
+- `user_credentials`: `id`, `user_gym_membership_id`, credential type, password hash or external subject reference, status, changed/locked timestamps. Never store plaintext passwords.
+- Login receives a gym slug/context and identifier. The slug selects a lookup scope but does not grant access. A gym may enable email, phone, or both through settings. A platform-level identity, if needed later, uses a separate explicit scope.
 
 ### `roles`, `permissions`, `role_permissions`, `user_gym_roles`
 
 - Purpose: assign named roles and granular permissions in a gym scope.
-- Fields: role `id`, `code`, display name, system-managed flag; permission `code`, description; join tables with role/permission IDs; user assignment with `user_id`, `gym_id`, `role_id`, `assigned_by`, timestamps, optional revocation.
-- Keys: unique role code, permission code, and `(role_id, permission_id)`; unique active `(user_id, gym_id, role_id)` assignment.
-- Indexes: assignment `(user_id, gym_id)`, `(gym_id, role_id)`; permission joins by role.
+- Fields: role `id`, `code`, display name, system-managed flag; permission `code`, description; join tables with role/permission IDs; user assignment with `user_gym_membership_id`, `gym_id`, `role_id`, `assigned_by`, timestamps, optional revocation.
+- Keys: unique role code, permission code, and `(role_id, permission_id)`; unique active `(user_gym_membership_id, role_id)` assignment.
+- Indexes: assignment `(user_gym_membership_id, gym_id)`, `(gym_id, role_id)`; permission joins by role. A composite FK links the assignment to the same gym membership.
 - Note: platform-wide authority should be explicitly modeled and separately protected, not represented by a client-chosen gym role.
 
-### `user_sessions` (or `refresh_tokens`)
+### `user_sessions`
 
 - Purpose: revocable refresh sessions and rotation/reuse detection.
-- Fields: `id`, `user_id`, hashed token identifier/secret, `issued_at`, `expires_at`, `revoked_at`, `replaced_by_id`, device/session metadata minimized, timestamps.
+- Fields: `id`, `user_gym_membership_id`, hashed token identifier/secret, `issued_at`, `expires_at`, `revoked_at`, `replaced_by_id`, minimized device/session metadata, timestamps.
 - Keys: unique token hash; self-reference for rotation chain.
-- Indexes: `(user_id, revoked_at)`, expiry for cleanup.
+- Indexes: `(user_gym_membership_id, revoked_at)`, expiry for cleanup.
 - Lifecycle: revoke on logout, password reset/change, suspected reuse, or admin action. Never retain raw refresh tokens.
 
 ## People
@@ -48,7 +56,7 @@ Store money as `numeric(12,2)` (or a precision selected for supported currencies
 
 - Purpose: member-specific profile for a user at a gym.
 - Fields: `id`, `gym_id`, nullable `user_id` for staff-created profiles before portal activation, gym-local `member_number`, name, contact data, date of birth if collected, emergency contact as justified, status, joined date, timestamps, `deleted_at` where policy allows.
-- Relationships: gym; optional user; memberships and attendance.
+- Relationships: gym; optional gym-scoped user membership; memberships and attendance. Contact details here are profile/contact data; authentication identifiers live in `user_identities`.
 - Constraints: unique `(gym_id, member_number)`; consider unique `(gym_id, user_id)` when a user may have only one member profile per gym.
 - Indexes: `(gym_id, status)`, `(gym_id, normalized_name)` if supported, email/phone search as privacy policy permits.
 - Lifecycle: active, inactive, blocked/archived. Do not erase history by cascading profile deletion.
@@ -75,17 +83,30 @@ Store money as `numeric(12,2)` (or a precision selected for supported currencies
 ### `member_memberships`
 
 - Purpose: purchased/assigned member entitlement and lifecycle.
-- Fields: `id`, `gym_id`, `member_id`, nullable `membership_plan_id` reference, plan name/terms/price/currency snapshot, `starts_at`, `ends_at`, `status`, freeze totals/limits as explicit policy requires, renewal parent/reference, timestamps, `created_by`.
-- Constraints: valid date range; nonnegative monetary/allowance fields; prevent overlapping active memberships only if the business policy requires it (enforcement may need transactional logic or an exclusion constraint).
+- Fields: `id`, `gym_id`, `member_id`, nullable `membership_plan_id` reference, plan name/terms/price/currency snapshot, `starts_at`, `ends_at`, `status`, renewal parent/reference, timestamps, `created_by`.
+- Constraints: valid date range; nonnegative monetary fields. Overlap is disabled by default and evaluated transactionally against gym policy; enabling it is explicit configuration.
 - Indexes: `(gym_id, member_id, status)`, `(gym_id, status, ends_at)` for expiry/reminders, unique provider/business reference where applicable.
-- Lifecycle: pending, active, frozen, expired, cancelled, refunded. Transitions are validated and audited.
+- Lifecycle: canonical states such as pending, active, frozen, expired, cancelled, and ended are stable text codes handled by a guarded backend state machine. New states require reviewed transition semantics; no PostgreSQL enum or arbitrary client status update. Freeze limits are policy settings rather than hard-coded maximum columns.
 
-### `coupons` / `membership_discounts` (add when rules are settled)
+### `membership_freeze_periods`
 
-- Purpose: reusable gym-scoped discount definition and its application to a purchase.
+- Purpose: preserve each pause/resume interval for history and correct entitlement date calculation.
+- Fields: `id`, `gym_id`, `member_membership_id`, `started_at`, optional `ended_at`, reason/code, initiated by, timestamps.
+- Constraints: end is after start; prevent multiple open intervals per membership. Maximum duration/total freezes remain unbounded until a gym configures limits.
+- Indexes: `(gym_id, member_membership_id, started_at)` and open-period lookup.
+
+### `coupons`, `coupon_redemptions`
+
+- Purpose: reusable gym-scoped discount definition and auditable application to a purchase. Exact eligibility and usage rules are gym policy, but the model is planned from the start.
 - Fields: gym, code, discount type/value, date window, usage limits, eligibility, status; applied discount snapshot on purchase/order.
 - Constraints: unique normalized `(gym_id, code)`, nonnegative amounts/percent caps, usage rules.
 - Model redemption separately if concurrent usage limits must be enforced. Do not recalculate historical purchase discounts from current coupon settings.
+
+### `gym_payment_methods`
+
+- Purpose: gym-enabled collection methods such as cash, UPI, and a configured online provider.
+- Fields: `id`, `gym_id`, stable method/provider code, display name, enabled flag, non-secret configuration reference, timestamps.
+- Constraints: unique `(gym_id, method_code)`; provider secrets remain in secret storage. Method code dispatches to a known adapter, not arbitrary code.
 
 ## Payments and receipts
 
@@ -105,6 +126,14 @@ Store money as `numeric(12,2)` (or a precision selected for supported currencies
 - Indexes: `(gym_id, payment_id, created_at)`, provider reference, status/created time for reconciliation.
 - Never store card credentials or secrets; keep provider payloads minimized and redacted.
 
+### `payment_refunds`
+
+- Purpose: represent each requested/processed refund separately, including partial refunds, without erasing original settlement.
+- Fields: `id`, `gym_id`, `payment_id`, internal refund reference, amount, currency, reason/reference, requested by/at, provider refund ID, status, processed/failed times, timestamps.
+- Constraints: unique internal reference; unique provider refund ID where available; positive amount; successful refund total cannot exceed captured amount.
+- Indexes: `(gym_id, payment_id, created_at)`, `(gym_id, status, created_at)`.
+- Status codes cover provider processing outcomes. Gym-specific authorization/eligibility rules are configured separately; no particular refund policy is assumed.
+
 ### `payment_webhook_events` (inbox)
 
 - Purpose: durable receipt and deduplication of provider webhook events.
@@ -113,22 +142,30 @@ Store money as `numeric(12,2)` (or a precision selected for supported currencies
 - Indexes: `(processing_status, received_at)` for retry/reconciliation.
 - Retain only what audit and dispute handling require; validate signature before applying business effects.
 
-### `receipts` (optional separate record)
+### `receipts` and `receipt_templates`
 
-- Purpose: stable receipt number/document state if receipts need independent numbering, delivery, or regeneration.
-- Fields: `id`, `gym_id`, `payment_id`, receipt number, issued time, delivery state/reference.
-- Constraints: unique `(gym_id, receipt_number)` and unique payment/receipt policy.
-- If receipts are simple immutable views, generate from payment snapshots instead of creating a table prematurely.
+- Purpose: stable digital receipt record plus gym-configurable receipt content/layout.
+- `receipts`: `id`, `gym_id`, `payment_id`, receipt number, issued time, immutable transaction-time content/data snapshot or document reference, delivery state/reference.
+- `receipt_templates`: `id`, `gym_id`, name, version, validated template data, status, effective dates, updated by/timestamps.
+- Constraints: unique `(gym_id, receipt_number)`; define whether one or multiple receipts can be issued per payment. Templates are versioned so old receipts retain original content.
+- Store generated document references in controlled storage, not arbitrary public URLs. The visual format is not fixed by this schema.
 
 ## Attendance and training
 
 ### `attendance`
 
 - Purpose: check-in/out event and source attribution.
-- Fields: `id`, `gym_id`, `member_id`, `checked_in_at`, optional `checked_out_at`, `source` (staff, QR, etc.), actor/user or QR validation reference, status, timestamps.
+- Fields: `id`, `gym_id`, `member_id`, `checked_in_at`, optional `checked_out_at`, `attendance_method_id`, actor/user, optional opaque QR validation/event reference, status, timestamps.
 - Constraints: check-out not before check-in; prevent duplicate active check-in per member/gym according to policy, ideally via transactional logic/partial unique index.
 - Indexes: `(gym_id, checked_in_at desc)`, `(gym_id, member_id, checked_in_at desc)`; support date-range reporting.
 - Keep historical records; corrections should be attributed and auditable.
+
+### `gym_attendance_methods`
+
+- Purpose: gym-enabled ways to record attendance (initially manual and QR-capable).
+- Fields: `id`, `gym_id`, stable technical `method_code`, display name, enabled flag, validated non-secret settings, timestamps.
+- Constraints: unique `(gym_id, method_code)`; codes select known backend adapters and never executable behavior.
+- The QR token scheme and scan/kiosk workflow remain open; attendance records support either manual or QR attribution.
 
 ### `exercises`
 
@@ -186,26 +223,51 @@ Store money as `numeric(12,2)` (or a precision selected for supported currencies
 - Indexes: `(gym_id, occurred_at desc)`, `(actor_user_id, occurred_at desc)`, `(entity_type, entity_id, occurred_at)`.
 - Do not copy secrets or unnecessary personal/payment data into audit records. Define retention and restricted access.
 
-### `gym_settings`
+### `data_retention_policies`
 
-- Purpose: typed or validated gym-scoped configuration.
-- Fields: `id`, `gym_id`, setting key, value (typed columns or validated JSON for genuinely variable settings), updated by, timestamps.
-- Constraints: unique `(gym_id, key)`; allow-list supported keys and validate values.
-- Indexes: unique `(gym_id, key)`.
-- Do not store secrets here; use secret management.
+- Purpose: document and apply retention/anonymization windows by data category without deleting protected financial/audit evidence.
+- Fields: `id`, `gym_id`, category code, retention interval or disposition, effective dates, policy version, updated by/timestamps.
+- Constraints: only supported categories/dispositions; values cannot undercut platform/legal minimums enforced by policy validation. Keep security/audit records of changes.
+- Retention jobs are bounded, dry-run/reviewable where destructive anonymization is involved, and never cascade through financial or audit history.
+
+### `gym_settings`, `gym_policy_versions`, `gym_policy_values`
+
+- Purpose: structured gym operations settings plus reviewable, versioned business policies.
+- `gym_settings`: one row per gym with `currency_code` (default `INR`), `time_zone`, locale, contact fields, structured operating hours, enabled login identity methods, and optimistic `version`/timestamps. Use typed columns for stable core settings.
+- `gym_policy_versions`: `id`, `gym_id`, version number, status (draft/active/retired), effective-from/to, created/published by, timestamps. Unique `(gym_id, version_number)`; active version applicability is validated transactionally.
+- `gym_policy_values`: `id`, `policy_version_id`, stable `policy_key`, validated JSON value, timestamps. Unique `(policy_version_id, policy_key)`. A server-side registry validates supported keys, types, ranges, defaults, and cross-field rules; JSON is storage, not arbitrary executable policy.
+- Separate gym-editable catalogs/templates remain normal domain tables: `membership_plans`, `gym_payment_methods`, `gym_attendance_methods`, `notification_templates`, and `receipt_templates`.
+- Index policy version by `(gym_id, status, effective_from)` and values by version/key.
+- Never store provider secrets, JWT material, or connection strings here. Audit every change and apply policy versions prospectively; snapshot relevant settings/terms into purchases and receipts.
+
+### `notification_templates` and `member_notification_preferences`
+
+- Purpose: gym-editable wording/subjects and member delivery choices.
+- Fields: gym, stable template code, channel, locale, version, validated placeholder schema/content, status/effective times; preference user/member, channel/topic, enabled, optional quiet hours/time-zone override.
+- Constraints: unique gym/template/channel/locale/version and unique preference per recipient/channel/topic.
+- Templates use safe placeholder allow-lists, never executable code. Reminder timing/schedules belong in gym policy values, not source constants.
 
 ## Relationship sketch
 
 ```text
-gyms ──< user_gym_roles >── users ── 0..1 member profile per gym
-  ├──< members ──< member_memberships >── membership_plans
-  │                    └──< payments ──< payment_transactions
-  │                                      └──< payment_webhook_events (provider inbox)
+gyms ──< user_gym_memberships >── users
+  ├──< user_identities (unique by gym/type/value)
+  ├──< user_gym_roles >── roles >── role_permissions >── permissions
+  └── user_credentials / user_sessions
+users ── gym-scoped member, trainer, and staff profiles
+gyms ──< members ──< member_memberships >── membership_plans
+  │                         ├──< membership_freeze_periods
+  │                         └──< payments ──< payment_transactions
+  │                                 ├──< payment_refunds
+  │                                 ├──< receipts >── receipt_templates (versioned)
+  │                                 └── payment_webhook_events (provider inbox)
   ├──< attendance >── members
   ├──< trainers ──< workout_plans ──< workout_plan_items >── exercises
   │                              └──< workout_assignments >── members
   ├──< diet plans / assignments; progress_records >── members
-  ├──< expenses, notifications, audit_logs, gym_settings
+  ├──< expenses, notifications, audit_logs
+  ├── gym_settings; gym_policy_versions ──< gym_policy_values
+  ├──< gym_payment_methods; gym_attendance_methods; notification_templates; receipt_templates; data_retention_policies
   └──< outbox_events
 ```
 
@@ -216,13 +278,13 @@ gyms ──< user_gym_roles >── users ── 0..1 member profile per gym
 - Use database constraints for basic invariants and application transactions for richer state transitions. Consider partial indexes for active/one-current-state rules.
 - Use `ON DELETE RESTRICT` for financial/history roots. Cascading deletes are appropriate only for truly dependent, disposable rows and should be reviewed.
 - Define retention/anonymization and legal requirements before applying deletion to personal records, audit history, payment records, or webhook payloads.
+- Member/user deletion is a privacy workflow, not a cascade through business history. Disable access, anonymize/remove direct personal identifiers when justified, preserve legally/operationally required payment/refund/receipt/audit records, and keep foreign-key references stable. Define retention categories and configurable windows where applicable; ordinary profile deletion never removes financial or audit history.
 - Each Flyway migration should be forward-only and reviewed. For risky changes, use expand/migrate/contract sequencing and rehearse backup/restore.
 
-## Decisions to settle before schema implementation
+## Defaults and configurable behavior
 
-1. Whether a login email is globally unique, and whether one person can have multiple gym profiles.
-2. Whether memberships may overlap, pause, prorate, be transferred, or be retroactively corrected.
-3. Supported currencies, tax/receipt requirements, and refund/partial-refund rules.
-4. Whether QR attendance uses short-lived signed tokens, member-specific codes, or kiosk-issued codes.
-5. Which personal/progress data is collected, who may see it, and retention/deletion rules.
-6. Whether global exercise catalog entries can be overridden per gym and how plan history is versioned.
+Initial onboarding provisions one gym with currency `INR`; prices and durations are entered as gym-owned plan data, not constants. Membership overlap is disabled by default. Freeze periods are supported, with no maximum duration or total imposed until configured. Refund records/statuses are supported without assuming a refund policy. Receipt templates are editable/versioned and issued receipts retain a snapshot. Attendance records support manual and QR-capable methods; the QR token/scan flow is selected later. Reminder timing and notification content have no code-level defaults; automation remains inactive until a gym configures schedules/templates. Operating hours and supported payment/login methods are gym configuration. Defaults are seeded editable settings/policies and can be changed through authorized administration APIs.
+
+## Decisions deferred to gym feedback
+
+These do not block the foundation or a configurable demonstration: exact email/phone login preference and verification flow; membership overlap opt-in; freeze limits and date calculation; refund approval/eligibility; currencies beyond INR; receipt fields/layout; QR issuance/scanning workflow; notification schedules/text/quiet hours; operating hours; detailed retention windows; membership transfer/proration policy; and catalog customization. The initial configuration model supports changing these without changing module boundaries. Privacy/legal retention obligations and provider terms still require review before production launch in the applicable jurisdiction.
