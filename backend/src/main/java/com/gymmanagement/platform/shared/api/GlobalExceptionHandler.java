@@ -3,6 +3,7 @@ package com.gymmanagement.platform.shared.api;
 import java.net.URI;
 import java.util.List;
 
+import com.gymmanagement.platform.identity.domain.AuthException;
 import com.gymmanagement.platform.shared.web.RequestCorrelationFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.MDC;
@@ -18,6 +19,26 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(AuthException.class)
+    ResponseEntity<ProblemDetail> handleAuthenticationFailure(AuthException exception, HttpServletRequest request) {
+        ProblemDetail problem = problem(exception.status(), exception.status().getReasonPhrase(),
+                exception.getMessage(), exception.code(), request);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(exception.status());
+        if (exception.status() == HttpStatus.TOO_MANY_REQUESTS) {
+            response.header("Retry-After", Long.toString(exception.retryAfterSeconds()));
+        }
+        return response.body(problem);
+    }
+
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    ResponseEntity<ProblemDetail> handleAccessDenied(
+            org.springframework.security.access.AccessDeniedException exception,
+            HttpServletRequest request) {
+        ProblemDetail problem = problem(HttpStatus.FORBIDDEN, "Access denied",
+                "You do not have access to this resource.", "ACCESS_DENIED", request);
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(problem);
+    }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ResponseEntity<ProblemDetail> handleBodyValidation(

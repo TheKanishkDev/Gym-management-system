@@ -1,8 +1,10 @@
-# Initial Database Design
+# Database Design
+
+Milestone 2's identity tables are implemented in Flyway migration `V2__identity_and_access.sql`. The remaining business tables below are the proposed design for their owning future milestones and are not yet present in the database.
 
 ## Design principles
 
-This is a candidate relational model for implementation planning, not a migration or final schema. PostgreSQL is the source of truth. Use UUID primary keys for externally referenced records, foreign keys for relationships, Flyway migrations for schema evolution, and explicit constraints for invariants. Tenant-owned rows include `gym_id` or belong unambiguously to a gym-owned parent. Application queries must always enforce tenant scope.
+The future business tables in this document are a candidate relational model, not migrations or a final schema. The Milestone 2 identity section above describes the tables present in the current Flyway migration. PostgreSQL is the source of truth. Use UUID primary keys for externally referenced records, foreign keys for relationships, Flyway migrations for schema evolution, and explicit constraints for invariants. Tenant-owned rows include `gym_id` or belong unambiguously to a gym-owned parent. Application queries must always enforce tenant scope.
 
 Common conventions for mutable tables: `created_at` and `updated_at` as `timestamptz` in UTC; `created_by`/`updated_by` where traceability is useful; stable technical lifecycle codes stored as constrained text/reference values rather than PostgreSQL enums; optimistic locking (`version`) on concurrently edited aggregates where needed. Add `deleted_at` only where reversible user-facing soft deletion is appropriate. Do not soft-delete payment/refund transactions, issued receipts, audit events, or immutable provider event records. Retention and privacy deletion may require anonymization or restricted archival rather than indiscriminate soft deletion.
 
@@ -13,42 +15,51 @@ Store money as `numeric(12,2)` (or a precision selected for supported currencies
 ### `gyms` (required tenant root)
 
 - Purpose: gym/business tenant and its operational context.
-- Fields: `id`, `name`, normalized `slug` or external code, `status`, contact details as needed, timestamps, optional `deleted_at`. Operational time zone and locale live in `gym_settings` to avoid duplicate sources of truth.
+- Implemented fields: `id`, normalized unique `slug`, `name`, `status`, `created_at`, `updated_at`. Contact, locale, operating settings, and gym profile management are deferred to Milestone 3/settings work.
 - Defaults: initial onboarding seeds currency `INR`; time zone and other operational settings are initialized and editable per gym.
-- Keys/constraints: primary key `id`; unique normalized slug (global or explicitly scoped); validate IANA time-zone value in application.
+- Keys/constraints: primary key `id`; unique normalized slug; lowercase slug check; status constrained to `ACTIVE`, `SUSPENDED`, or `CLOSED`.
 - Indexes: unique slug; status if used for administration/search.
 - Lifecycle: `active`, `suspended`, `closed`; preserve historical relationships when closed.
 
 ### `users`
 
 - Purpose: login principal, independent of gym-specific identity details and member/trainer/staff profiles.
-- Fields: `id`, `status`, `last_login_at`, timestamps, optional `anonymized_at`.
+- Implemented fields: `id`, `status`, `last_login_at`, `password_changed_at`, `created_at`, `updated_at`. Status is constrained to `ACTIVE`, `SUSPENDED`, or `DISABLED`.
 - Keys/constraints: primary key. Email and phone are not global user keys; the same contact can identify distinct accounts in different gym scopes.
 - Indexes: status where useful. Never store plaintext passwords or raw reset/verification secrets.
 
 ### `user_gym_memberships`, `user_identities`, `user_credentials`
 
 - Purpose: separate the principal, tenant relationship, changeable login identifiers, and secret credential.
-- `user_gym_memberships`: `id`, `gym_id`, `user_id`, status, joined/closed times, timestamps. Unique `(gym_id, user_id)` and `(id, gym_id)` for composite tenant foreign keys; index `(user_id, status)`.
-- `user_identities`: `id`, `gym_id`, `user_gym_membership_id`, `identity_type` (`email` or `phone`), normalized/display value, verified/primary flags, status, timestamps. Unique `(gym_id, identity_type, normalized_value)`; index `(gym_id, user_gym_membership_id, status)`. A composite FK to `(user_gym_membership_id, gym_id)` prevents cross-gym identity attachment. Verification tokens are stored separately as hashes with expiry/consumption time.
-- `user_credentials`: `id`, `user_gym_membership_id`, credential type, password hash or external subject reference, status, changed/locked timestamps. Never store plaintext passwords.
+- Implemented `user_gym_memberships`: `id`, `gym_id`, `user_id`, status, `created_at`, `updated_at`; unique `(gym_id, user_id)`; status is `ACTIVE`, `SUSPENDED`, or `REVOKED`.
+- Implemented `user_identities`: `id`, `gym_id`, `user_id`, fixed technical `identity_type` (`EMAIL` or `PHONE`), normalized value, optional `verified_at`, `created_at`; unique `(gym_id, identity_type, normalized_value)`. Identity ownership is gym scoped and never globally unique by email/phone.
+- Implemented `user_credentials`: one row per user, adaptive `password_hash`, and `updated_at`. Password hashes are BCrypt; plaintext passwords are never persisted.
 - Login receives a gym slug/context and identifier. The slug selects a lookup scope but does not grant access. A gym may enable email, phone, or both through settings. A platform-level identity, if needed later, uses a separate explicit scope.
 
 ### `roles`, `permissions`, `role_permissions`, `user_gym_roles`
 
 - Purpose: assign named roles and granular permissions in a gym scope.
-- Fields: role `id`, `code`, display name, system-managed flag; permission `code`, description; join tables with role/permission IDs; user assignment with `user_gym_membership_id`, `gym_id`, `role_id`, `assigned_by`, timestamps, optional revocation.
-- Keys: unique role code, permission code, and `(role_id, permission_id)`; unique active `(user_gym_membership_id, role_id)` assignment.
-- Indexes: assignment `(user_gym_membership_id, gym_id)`, `(gym_id, role_id)`; permission joins by role. A composite FK links the assignment to the same gym membership.
+- Implemented tables: `roles` and `permissions` contain fixed platform-owned catalogs seeded by migration; `role_permissions` maps fixed grants; `user_gym_roles` assigns roles under the matching `(gym_id,user_id)` membership composite foreign key.
+- Keys: unique role code and permission code; primary keys on `(role_id, permission_id)` and `(gym_id,user_id,role_id)`. Role rows are ADMIN, STAFF, TRAINER, MEMBER; permission assignments are seeded and changed only through reviewed migrations for now.
+- Indexes: membership and assignment lookups by user/gym; role-permission join keys are indexed by their primary/unique constraints.
 - Note: platform-wide authority should be explicitly modeled and separately protected, not represented by a client-chosen gym role.
 
-### `user_sessions`
+### `auth_refresh_sessions`
 
-- Purpose: revocable refresh sessions and rotation/reuse detection.
-- Fields: `id`, `user_gym_membership_id`, hashed token identifier/secret, `issued_at`, `expires_at`, `revoked_at`, `replaced_by_id`, minimized device/session metadata, timestamps.
-- Keys: unique token hash; self-reference for rotation chain.
-- Indexes: `(user_gym_membership_id, revoked_at)`, expiry for cleanup.
-- Lifecycle: revoke on logout, password reset/change, suspected reuse, or admin action. Never retain raw refresh tokens.
+- Purpose: revocable refresh credentials and token-family rotation/reuse detection.
+- Implemented fields: `id`, `family_id`, `user_id`, `gym_id`, unique SHA-256 `token_hash`, `created_at`, `expires_at`, optional `revoked_at`, and self-reference `replaced_by_session_id`.
+- Keys/indexes: primary key `id`, unique token hash, indexes by `(family_id, revoked_at)` and `(user_id, revoked_at)`.
+- Lifecycle: each refresh inserts a new row and links the prior row; reuse of a replaced token revokes the family. Logout, password reset, and expiry invalidate sessions. Raw refresh values are returned only in HttpOnly cookies and never persisted/logged.
+
+### `password_recovery_tokens`
+
+- Purpose: one-time, gym-scoped password recovery.
+- Implemented fields: `id`, `user_id`, `gym_id`, unique SHA-256 token hash, `created_at`, `expires_at`, optional `consumed_at`.
+- Lifecycle: 256-bit random opaque tokens expire after 30 minutes and are invalidated after use, after another recovery, or following password reset. Only a verified email receives the recovery link; the public response is non-enumerating. When SMTP delivery is disabled, the endpoint remains non-enumerating and does not create a usable token.
+
+### `gyms` bootstrap and first administrator
+
+M2 provides an opt-in one-time environment bootstrap, not a user-management API. When `AUTH_BOOTSTRAP_ENABLED=true`, the backend validates configured gym slug/name and an admin email/password, then atomically creates the first gym, user, email identity, credential, active membership, and ADMIN role only if no gym exists. Existing data is never overwritten. Disable bootstrap after initial provisioning. Gym profile/settings/user-list/invitation endpoints remain Milestone 3.
 
 ## People
 
@@ -253,7 +264,7 @@ Store money as `numeric(12,2)` (or a precision selected for supported currencies
 gyms ──< user_gym_memberships >── users
   ├──< user_identities (unique by gym/type/value)
   ├──< user_gym_roles >── roles >── role_permissions >── permissions
-  └── user_credentials / user_sessions
+  └── user_credentials / auth_refresh_sessions / password_recovery_tokens
 users ── gym-scoped member, trainer, and staff profiles
 gyms ──< members ──< member_memberships >── membership_plans
   │                         ├──< membership_freeze_periods

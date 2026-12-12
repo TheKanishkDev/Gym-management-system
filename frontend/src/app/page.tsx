@@ -1,5 +1,5 @@
 import { BackendStatus } from "@/features/platform/backend-status";
-import { StatusBadge } from "@/components/ui/status-badge";
+import Link from "next/link";
 
 const foundationAreas = [
   { label: "Backend API", value: "Spring Boot", detail: "REST API foundation" },
@@ -18,7 +18,7 @@ export default function HomePage() {
             <span className="mt-0.5 block text-xs text-muted">Platform foundation</span>
           </span>
         </a>
-        <StatusBadge label="Milestone 1" tone="neutral" />
+        <Link href="/login" className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-dark">Sign in</Link>
       </header>
 
       <section id="home" className="grid flex-1 content-center gap-8 py-14 lg:grid-cols-[1.15fr_0.85fr] lg:items-center lg:gap-16 lg:py-20">
@@ -70,7 +70,7 @@ export default function HomePage() {
       </section>
 
       <footer className="flex flex-col gap-2 border-t border-line py-5 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
-        <p>Technical foundation only. Gym workflows will be added in later milestones.</p>
+        <p>Secure gym access is available. Operational workflows will be added in later milestones.</p>
         <p>Secure, modular, and ready to evolve.</p>
       </footer>
     </main>

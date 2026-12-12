@@ -5,6 +5,27 @@ spring:
     password:
     driver-class-name: org.h2.Driver
 
+app:
+  security:
+    jwt:
+      issuer: gym-management-test
+      audience: gym-management-test-client
+      access-token-ttl: PT5M
+      refresh-token-ttl: P1D
+      active-key-id: test-key
+      active-signing-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      previous-key-id:
+      previous-signing-key:
+  auth:
+    bootstrap:
+      enabled: false
+    rate-limit:
+      login-attempts: 1000
+      recovery-attempts: 1000
+  email:
+    enabled: disabled
+
 logging:
   level:
     root: WARN
+    org.springframework.test.web.servlet.client.ExchangeResult: OFF

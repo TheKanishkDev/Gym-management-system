@@ -48,7 +48,9 @@ class ApplicationSmokeTests {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody().jsonPath("$.info.title")
-                .isEqualTo("Gym Management & Automation Platform API");
+                .isEqualTo("Gym Management & Automation Platform API")
+                .jsonPath("$.paths['/api/v1/auth/login'].post").exists()
+                .jsonPath("$.paths['/api/v1/auth/me'].get.security[0].bearerAuth").exists();
     }
 
     @Test

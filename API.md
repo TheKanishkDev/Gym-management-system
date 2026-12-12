@@ -1,6 +1,6 @@
 # REST API Conventions
 
-This document defines the planned HTTP contract. It does not imply endpoints are implemented. Publish the concrete OpenAPI specification alongside the backend when the API is built.
+This document defines API conventions and the Milestone 2 authentication endpoints implemented by the backend. Business endpoints described elsewhere remain planned until their milestone is implemented. OpenAPI is served by the backend at `/v3/api-docs` and Swagger UI at `/swagger-ui.html`.
 
 ## Base URL and versioning
 
@@ -16,7 +16,29 @@ This document defines the planned HTTP contract. It does not imply endpoints are
 - Protected requests use `Authorization: Bearer <access-token>` unless the browser session design uses a secure cookie. Never put credentials or tokens in query strings.
 - Access tokens are short-lived. Refresh credentials are rotated and revocable; browser cookie use requires CSRF protection for state-changing requests.
 - Logout/revocation invalidates the refresh session. Define behavior for expired tokens and password changes consistently.
+- The browser keeps access tokens in memory. Refresh credentials use an HttpOnly, SameSite=Strict cookie scoped to `/api/v1/auth`; state-changing cookie-authenticated refresh/logout requests require the matching `gym_csrf` cookie and `X-CSRF-Token` header. Secure cookies are enabled in deployed environments.
 - Payment provider webhooks use provider signature verification, not user JWT authentication; isolate and rate-limit those routes appropriately.
+
+## Implemented Milestone 2 authentication endpoints
+
+All routes use the `/api/v1` prefix. Sign-in requests select a gym by `gymSlug`; this selects the identity lookup scope but is never authorization by itself. Email identities are trimmed and lowercased. Phone identities accept international E.164 form (formatting separators are normalized). The identifier is unique per `(gym_id, identity_type, normalized_value)`.
+
+| Method and path | Access | Behavior |
+|---|---|---|
+| `POST /api/v1/auth/login` | Public, rate limited | Accepts `{ "gymSlug", "identifier", "password" }`; returns short-lived access token, user/gym context, roles and permissions; sets refresh and CSRF cookies. Invalid user, password, gym, or inactive status share a generic 401 response. |
+| `POST /api/v1/auth/refresh` | Public with refresh cookie + CSRF | Rotates the opaque refresh token, persists only its SHA-256 hash, and returns a fresh access token. Reuse of a replaced token revokes its whole session family. |
+| `POST /api/v1/auth/logout` | Public with refresh cookie + CSRF when present | Revokes the refresh-token family and clears both cookies; returns 204. |
+| `GET /api/v1/auth/me` | Bearer token + `auth:me` permission | Returns the authenticated user, currently selected gym, role/permission set, and access expiry. |
+| `GET /api/v1/auth/gym-contexts` | Bearer token + `auth:me` permission | Lists only active gym memberships belonging to the authenticated user. |
+| `POST /api/v1/auth/gym-contexts/select` | Bearer token + `auth:me` permission | Accepts `{ "gymSlug" }`; verifies active membership server-side, revokes the old session family, and issues credentials scoped to the selected gym. |
+| `POST /api/v1/auth/password/recovery` | Public, rate limited | Accepts `{ "gymSlug", "identifier" }`, always responds 202 with the same generic message, and sends a one-time link only when SMTP recovery is enabled and the account has a verified email. |
+| `POST /api/v1/auth/password/reset` | Public, one-time recovery token | Accepts `{ "token", "newPassword" }`; consumes the token, updates the adaptive password hash, and revokes all of the user's refresh sessions. Returns 204. |
+
+Successful sign-in/session responses contain `accessToken`, `tokenType`, `expiresAt`, `csrfToken`, `userId`, `gym` (`id`, `slug`, `name`), `roles`, and `permissions`. Refresh tokens are never returned in JSON. The configured access-token default is 15 minutes; refresh-token default is 30 days; recovery tokens expire after 30 minutes. Access signing keys are Base64-encoded secrets of at least 32 bytes with an active `kid` and optional previous key for rotation. These are technical deployment settings, not gym settings.
+
+Passwords require 12–128 characters and are hashed with BCrypt strength 12. Login and recovery limits default to 10 per minute and 5 per hour respectively, per client address, with login also bounded by a hash of the normalized identifier. The current limiter is per application instance; a multi-instance production deployment must additionally enforce a shared edge/API-gateway limit. SMTP delivery is disabled by default; set `EMAIL_PROVIDER=smtp` and configure the mail environment values to enable actual recovery delivery. Recovery remains non-enumerating when delivery is unavailable.
+
+The initial gym and first ADMIN identity can be provisioned once with `AUTH_BOOTSTRAP_ENABLED=true` and explicit gym/admin values in the ignored `.env`. The bootstrap fails fast on incomplete or invalid settings and does not overwrite an existing gym. Routine gym/user administration and invitations are Milestone 3 work and are not exposed here.
 
 ## Authorization and tenant scope
 

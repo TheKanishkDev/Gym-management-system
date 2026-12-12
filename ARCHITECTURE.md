@@ -4,9 +4,9 @@
 
 The target is a secure, maintainable platform for gym operations, including members, memberships, payments, attendance, staff/trainers, plans, reporting, notifications, and automation. The design favors a modular monolith: one backend deployment with strong internal module boundaries, plus a separately deployed web frontend. This keeps transactions and operations manageable while leaving room to extract a module if evidence later supports it.
 
-The product is general-purpose. One gym is the initial operating scope, but gym-varying behavior belongs in validated gym settings, policy records, editable catalogs, or versioned templates. Database-seeded defaults provide a usable demonstration configuration; changing policy must not require a code change or alter historical transactions.
+The product is general-purpose. One gym is the initial operating scope, but gym-varying behavior belongs in validated gym settings, policy records, editable catalogs, or versioned templates. Milestone 2 adds one-time environment-configured gym/admin bootstrap and fixed role/permission catalogs; configurable gym settings and business policy defaults are added by later milestones. Changing policy must not require scattered code edits or alter historical transactions.
 
-This document describes intended architecture, not implemented behavior.
+This document describes the implemented Milestone 1–2 foundation and the intended boundaries for later business modules. A planned capability is not implemented just because it appears in a module boundary or future design section.
 
 ## High-level structure
 
@@ -60,19 +60,32 @@ Users represent login identities. A user can have gym-scoped roles and a gym-spe
 
 ## Multi-gym readiness
 
-Introduce a `gyms` tenant root and gym-scoped memberships/roles early. Gym-owned tables carry a non-null `gym_id` (or an unambiguous relationship to a gym-owned parent). Enforce scope in application authorization and query construction, and use composite uniqueness/indexing where tenant-local identifiers are allowed. Cross-gym platform administration is a separately privileged capability. A gym ID in a URL or request is a selector, never proof of access. Evaluate PostgreSQL row-level security only if it can be operated and tested reliably; application-level scoping remains mandatory.
+Milestone 2 establishes the `gyms` tenant root and gym-scoped memberships, identities, role assignments, refresh sessions, and recovery tokens. Gym-owned rows carry a non-null `gym_id` or an unambiguous gym parent. The authenticated gym is selected by gym slug at login or by an authorized context-switch command; every selection is checked against the user's active membership. Cross-gym platform administration is a separately privileged capability. A gym ID/slug in a URL or request is a selector, never proof of access. Application-level scoping remains mandatory.
 
 ## Authentication architecture
 
-Use Spring Security as the backend enforcement point. Establish gym context by slug/subdomain or explicit selection before resolving a gym-scoped login identity; this selects scope but does not authorize access. Email and phone are supported identity types, normalized and verified as appropriate. Store them as gym-scoped login identifiers with uniqueness per `(gym, identity type, normalized value)`, separately from the user and password credential. A gym can enable either or both login methods later without changing the user key or credential model. A platform-level account, if later required, uses an explicit separate identity scope. Password login verifies a modern adaptive password hash. A successful login issues a short-lived signed access JWT with subject, issuer, audience, expiry, token identifier, and only the claims needed for authorization. Signing keys are externalized and rotated by key identifier. Avoid embedding mutable profile data or long-lived permissions in tokens.
+Use Spring Security as the backend enforcement point. Login accepts a gym slug and email or international phone identity; the slug only scopes the lookup. Identities are normalized and unique per `(gym, identity type, normalized value)`, separately from the user and one password credential shared across that user's gym memberships. Login types can be enabled/configured per gym in a later settings milestone without changing identity keys. Passwords use BCrypt strength 12. Access JWTs include a subject, gym ID/slug, session identifier, role/permission claims, issuer, audience, expiry, token ID, and signing-key ID. Keys are externalized Base64 secrets; one previous key can verify existing tokens during rotation. The frontend holds the short-lived access token in memory only.
 
-Use a revocable, rotated refresh-token/session mechanism for longer sessions; persist only a hash or equivalent non-replayable representation of refresh credentials, and revoke on logout, password change, suspicious reuse, or administrator action. Refresh tokens should be delivered in secure, HttpOnly, SameSite cookies when the chosen browser deployment permits it; protect cookie-authenticated state-changing requests against CSRF. Keep access tokens out of local storage where feasible. Define expiry, rotation, revocation, and recovery policies before implementation.
+Longer sessions use opaque 256-bit refresh tokens. Only SHA-256 hashes are persisted; refresh credentials are delivered in HttpOnly, SameSite=Strict cookies and rotated on every refresh. Reuse of a replaced token revokes its family. Logout and password recovery revoke all relevant sessions, and protected requests check that the session remains active. Refresh/logout require a double-submit CSRF token. Cookies are Secure when `AUTH_COOKIE_SECURE=true`. Access/refresh/recovery lifetimes and active/previous signing key IDs come from environment configuration. Password recovery tokens are hashed, single-use, expire after 30 minutes, and are delivered only to a verified email through the optional SMTP adapter.
 
 The frontend uses a typed API client and handles 401/403 outcomes without becoming the authority for access decisions. Do not expose provider secrets or JWT signing material to browser code.
 
 ## Authorization architecture
 
-Start with role-based access control for ADMIN, STAFF, TRAINER, and MEMBER, and define explicit permissions/use cases rather than scattering role-name comparisons. Roles are assigned in a gym scope; platform-level operations are distinct. Combine role permissions with resource ownership and gym scope (for example, a trainer may access assigned clients, and a member only their own records). Enforce authorization in backend application/service boundaries and, where useful, method security. Test positive and negative cases for every sensitive path. Record security-sensitive changes in audit history. Gym owners can edit supported settings and policies, but cannot configure away platform security invariants such as tenant isolation or payment verification.
+Milestone 2 seeds fixed platform role/permission catalogs for ADMIN, STAFF, TRAINER, and MEMBER and their gym-scoped assignments. Signed access tokens carry only the selected gym's grants; `@PreAuthorize` checks permissions on protected APIs. Gym membership/session validation is enforced on the server. The current `auth:me` route exercises permission denial; resource ownership policies are added with their owning business modules. Security events are logged with request correlation and user/gym IDs only, never credentials or tokens. Role/user administration APIs are deferred to Milestone 3.
+
+### Implemented identity module layout
+
+```text
+identity/
+├── api/             # AuthController, request/response DTOs, refresh/CSRF cookies
+├── application/     # login/session/recovery use cases, rate limit, safe security events
+├── domain/          # identity normalization and stable authentication errors
+├── infrastructure/  # scoped SQL repository and optional SMTP recovery adapter
+└── security/        # JWT properties, signing, decoding and key rotation
+```
+
+The module uses `JdbcTemplate` for focused scoped SQL and Flyway-owned schema. User/gym CRUD, invitations, profile management and settings APIs remain in Milestone 3.
 
 ## Configuration and policy model
 
