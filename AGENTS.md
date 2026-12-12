@@ -2,7 +2,7 @@
 
 ## Project purpose
 
-Build a production-quality Gym Management & Automation Platform for real gym operations. The planned product supports administrators, staff, trainers, and members, with future readiness for multiple gyms. This repository is currently in its architecture and documentation phase. Do not infer that a planned capability has already been implemented.
+Build a production-quality Gym Management & Automation Platform for real gym operations. The product supports administrators, staff, trainers, and members, with future readiness for multiple gyms. The repository is building its technical foundation before business modules are implemented. Do not infer that a planned capability has been implemented merely because its package boundary or documentation exists.
 
 ## Architecture rules
 

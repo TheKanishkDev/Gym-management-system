@@ -32,10 +32,10 @@ The backend owns business rules, authorization, data validation, and persistence
 
 ## Repository and application boundaries
 
-- `backend/`: planned Spring Boot application. Organize packages by capability; each capability can contain API, application, domain, and infrastructure code as warranted.
-- `frontend/`: planned Next.js application, with feature-oriented UI, shared design primitives, typed API client, and route-level access handling.
+- `backend/`: Spring Boot application foundation. Organize packages by capability; each capability can contain API, application, domain, and infrastructure code as warranted.
+- `frontend/`: Next.js application shell, with feature-oriented UI, shared design primitives, typed API client, and route-level access handling.
 - `docs/`: supporting design decisions, diagrams, and operational material as needed.
-- `docker/`: local/deployment container definitions when implementation begins.
+- Root `compose.yaml`: local PostgreSQL service so `docker compose up -d` works from the repository root. Reserve `docker/` for future image/build or deployment-specific files if needed.
 - `scripts/`: repeatable developer and operational helpers, without embedding credentials.
 - Root Markdown files: contributor rules, architecture, database, API, roadmap, and onboarding overview.
 
@@ -112,7 +112,7 @@ Expose JSON REST endpoints under `/api/v1`, with stable DTOs, consistent validat
 
 ## Deployment architecture
 
-Initial target: deploy the frontend and Spring Boot backend as separate artifacts, with PostgreSQL as a managed or separately operated database. Keep production deployment provider-agnostic. Docker Compose is the planned local workflow for PostgreSQL and, when useful, email tooling; backend/frontend can also run from developer tools. Keep secrets in a deployment secret manager/environment injection, use TLS, health/readiness checks, structured redacted logs, metrics, and centralized error monitoring. Run Flyway migrations in a controlled release step with backups and a forward-compatible rollout plan. Keep compose definitions isolated under `docker/`; do not make a production container orchestrator or cloud vendor a prerequisite. Stateless backend instances are preferred; persistent state belongs in PostgreSQL or a deliberate managed service.
+Initial target: deploy the frontend and Spring Boot backend as separate artifacts, with PostgreSQL as a managed or separately operated database. Keep production deployment provider-agnostic. Root `compose.yaml` runs PostgreSQL locally so `docker compose up -d` works from the repository root; backend/frontend can run from developer tools. Keep secrets in a deployment secret manager/environment injection, use TLS, health/readiness checks, structured redacted logs, metrics, and centralized error monitoring. Run Flyway migrations in a controlled release step with backups and a forward-compatible rollout plan. Do not make a production container orchestrator or cloud vendor a prerequisite. Stateless backend instances are preferred; persistent state belongs in PostgreSQL or a deliberate managed service.
 
 ## Security architecture
 
