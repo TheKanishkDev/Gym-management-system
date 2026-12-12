@@ -1,0 +1,95 @@
+# REST API Conventions
+
+This document defines the planned HTTP contract. It does not imply endpoints are implemented. Publish the concrete OpenAPI specification alongside the backend when the API is built.
+
+## Base URL and versioning
+
+- Use HTTPS outside local development.
+- Prefix endpoints with `/api/v1`, for example `/api/v1/members`.
+- Keep a version stable for compatible additions. Introduce a new major path version for breaking contract changes; publish deprecation and migration periods.
+- Use nouns and resource-oriented paths, plural collection names, and HTTP methods for standard operations. Use explicit action subresources only for meaningful commands or state transitions (for example, `/memberships/{id}/freeze`).
+- Return JSON using UTF-8. Dates/times are ISO 8601 with offsets; represent instants in UTC. Monetary values are decimal strings or JSON numbers with documented precision and an explicit currency; never use floating-point arithmetic in clients for totals.
+
+## Authentication
+
+- Public routes are limited to deliberate flows such as login, token refresh, password recovery, and provider callbacks/webhooks.
+- Protected requests use `Authorization: Bearer <access-token>` unless the browser session design uses a secure cookie. Never put credentials or tokens in query strings.
+- Access tokens are short-lived. Refresh credentials are rotated and revocable; browser cookie use requires CSRF protection for state-changing requests.
+- Logout/revocation invalidates the refresh session. Define behavior for expired tokens and password changes consistently.
+- Payment provider webhooks use provider signature verification, not user JWT authentication; isolate and rate-limit those routes appropriately.
+
+## Authorization and tenant scope
+
+- Every protected operation is authenticated and authorized on the server.
+- Gym-scoped resources are resolved within the caller's authorized gym context. The server must not treat a `gymId` supplied by the caller as authorization.
+- Enforce roles/permissions and resource-level rules (ownership, trainer assignment, staff scope) for every operation. Return 403 for authenticated callers lacking permission; avoid disclosing whether inaccessible cross-tenant resources exist where that could leak information.
+- Frontend visibility and route guards are presentation only.
+
+## Request and response conventions
+
+- Use explicit request/response DTOs, not persistence entities. Ignore or reject unknown fields consistently; never allow clients to set server-owned fields such as tenant scope, audit actor, payment status, or timestamps unless the use case explicitly permits it.
+- Use `201 Created` and a `Location` header for successful creation; `200 OK` for reads/updates returning a representation; `204 No Content` for successful operations with no body.
+- Use PATCH for partial updates only with clearly documented semantics; use PUT only for complete replacement where safe.
+- Represent state changes as validated commands. Do not allow arbitrary status assignment in generic update requests.
+- Use a request/correlation ID (accept a validated caller ID or generate one) and return it in responses for support tracing.
+
+## Validation and error format
+
+Use a consistent Problem Details-style JSON response (RFC 9457-compatible shape) with stable extensions:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Validation failed",
+  "status": 400,
+  "detail": "One or more fields are invalid.",
+  "instance": "/api/v1/members",
+  "code": "VALIDATION_ERROR",
+  "traceId": "server-generated-correlation-id",
+  "fieldErrors": [
+    { "field": "email", "code": "INVALID_FORMAT", "message": "Enter a valid email address." }
+  ]
+}
+```
+
+Do not expose stack traces, SQL, secrets, provider credentials, or internal implementation details. Field messages should be safe for display; stable codes support clients and localization. Bean Validation handles boundary checks, while domain/application rules enforce business invariants.
+
+## HTTP status conventions
+
+| Status | Use |
+|---|---|
+| 200 | Successful read/update/command with response body |
+| 201 | Resource created |
+| 202 | Accepted asynchronous processing where completion is pending |
+| 204 | Successful operation with no body |
+| 400 | Malformed request or validation failure |
+| 401 | Missing, invalid, expired, or unusable authentication |
+| 403 | Authenticated caller lacks required authority |
+| 404 | Resource absent or intentionally concealed by access policy |
+| 409 | Duplicate/conflicting state or idempotency key reused with different request |
+| 422 | Semantically invalid command when distinguished from basic request validation |
+| 429 | Rate limit exceeded; include `Retry-After` where useful |
+| 500 | Unexpected server failure, with correlation ID only |
+| 502/503 | Upstream provider unavailable or service temporarily unavailable, where appropriate |
+
+## Pagination, filtering, sorting, and search
+
+- Use bounded page-based pagination for administrative collections: `page` is zero-based and `size` has a safe default and maximum. Return a stable envelope with `items`, `page`, `size`, `totalItems`, and `totalPages` when count cost is acceptable.
+- For high-volume/event data, prefer cursor/keyset pagination using an opaque cursor and deterministic ordering.
+- Allow-list filter and sort fields per endpoint. Reject unsupported sort/filter parameters; never interpolate raw user strings into SQL/order clauses.
+- Use ISO dates/times and documented inclusive/exclusive range semantics for date filters.
+- Keep search scoped to the caller's gym and authorized fields. Define case normalization and avoid leaking personal data through broad search.
+- Use stable tie-breakers (typically ID) in sort order to avoid pagination drift.
+
+## Idempotency and payment operations
+
+- Require an `Idempotency-Key` header for operations that create a charge/order or otherwise risk duplicate financial effects. Define key format, caller/gym/action scope, retention, and maximum length.
+- Persist the key, normalized request fingerprint, resulting resource/reference, and outcome atomically. Repeating the same key and payload returns the original logical result; the same key with a different payload returns `409 Conflict`.
+- A client timeout does not imply failure. Clients should retry with the same key and query the resulting payment state.
+- Verify provider callbacks/webhooks server-side, persist and deduplicate provider event IDs, and make processing safe under concurrent or repeated delivery.
+- Never mark a payment paid based solely on a browser redirect/callback. Entitlement activation follows trusted verified settlement and one transactional/idempotent transition.
+- Use explicit refund commands, authorization, idempotency, provider reconciliation, and audit history.
+
+## OpenAPI and compatibility
+
+Generate and review OpenAPI documentation from the implemented contract. Document authentication schemes, permissions, validation, examples, rate limits, pagination, idempotency, webhook signatures, and error codes. Treat schema/contract changes as reviewed changes and keep frontend types generated or synchronized through a deliberate process.
