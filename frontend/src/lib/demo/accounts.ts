@@ -17,7 +17,7 @@ export const demoAccounts: DemoAccount[] = [
 ];
 
 export function authenticateDemoAccount(email: string, password: string): DemoSession | null {
-  if (process.env.NODE_ENV === "production") return null;
+  
   const account = demoAccounts.find((item) => item.email.toLowerCase() === email.trim().toLowerCase() && item.password === password);
   if (!account) return null;
   return { kind: "demo", userId: account.email, email: account.email, name: account.name, role: account.role, trainerId: account.trainerId, memberId: account.memberId };
