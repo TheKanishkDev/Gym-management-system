@@ -1,90 +1,77 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-
-import { AuthApiError, login as loginRequest, logout as logoutRequest, refreshSession, restoreSession, selectGymContext } from "./auth-api";
+import { authenticateDemoAccount } from "@/lib/demo/accounts";
+import { demoModeEnabled } from "@/lib/demo/mode";
+import type { DemoRole, DemoSession } from "@/lib/demo/types";
 import type { AuthSession } from "./auth-types";
+
+const DEMO_SESSION_KEY = "neeraj-demo-session-v1";
+function isDemoSession(value: unknown): value is DemoSession {
+  if (!value || typeof value !== "object") return false;
+  const session = value as Partial<DemoSession>;
+  return session.kind === "demo" && typeof session.email === "string" && typeof session.name === "string"
+    && ["admin", "receptionist", "trainer", "member"].includes(session.role ?? "");
+}
+export function demoRolePath(role: DemoRole): string {
+  return role === "admin" ? "/admin" : role === "receptionist" ? "/reception" : `/${role}`;
+}
 
 type AuthContextValue = {
   session: AuthSession | null;
+  demoSession: DemoSession | null;
   loading: boolean;
   error: string | null;
-  signIn: (input: { gymSlug: string; identifier: string; password: string }) => Promise<void>;
+  signIn: (input: { identifier: string; password: string }) => Promise<DemoSession>;
+  startDemoSession: (session: DemoSession) => void;
   signOut: () => Promise<void>;
-  switchGym: (gymSlug: string) => Promise<void>;
 };
-
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: Readonly<{ children: React.ReactNode }>) {
-  const [session, setSession] = useState<AuthSession | null>(null);
+  const [demoSession, setDemoSession] = useState<DemoSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  const acceptSession = useCallback((value: AuthSession) => {
-    setSession(value);
+  const startDemoSession = useCallback((value: DemoSession) => {
+    if (!demoModeEnabled) throw new Error("Demo sign-in is only available in development.");
+    setDemoSession(value);
     setError(null);
+    try { window.localStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(value)); } catch { /* This session remains usable in memory. */ }
   }, []);
-
-  const signIn = useCallback(async (input: { gymSlug: string; identifier: string; password: string }) => {
+  const signIn = useCallback(async ({ identifier, password }: { identifier: string; password: string }) => {
     setError(null);
-    try {
-      acceptSession(await loginRequest(input));
-    } catch (reason) {
-      const message = reason instanceof AuthApiError && reason.status === 401
-        ? "The gym, email or phone, and password combination could not be verified."
-        : reason instanceof Error ? reason.message : "Sign in could not be completed.";
+    const authenticated = demoModeEnabled ? authenticateDemoAccount(identifier, password) : null;
+    if (!authenticated) {
+      const message = demoModeEnabled ? "The demo email or mobile and password could not be verified." : "Demo sign-in is only available in development.";
       setError(message);
-      throw reason;
+      throw new Error(message);
     }
-  }, [acceptSession]);
-
+    startDemoSession(authenticated);
+    return authenticated;
+  }, [startDemoSession]);
   const signOut = useCallback(async () => {
-    const csrfToken = session?.csrfToken;
-    setSession(null);
-    if (!csrfToken) return;
-    try {
-      await logoutRequest(csrfToken);
-    } catch {
-      setError("The server could not confirm sign out. Your access token will expire shortly.");
-    }
-  }, [session]);
-
-  const switchGym = useCallback(async (gymSlug: string) => {
-    if (!session) return;
-    try {
-      acceptSession(await selectGymContext(session.accessToken, gymSlug));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Gym context could not be changed.");
-      throw reason;
-    }
-  }, [acceptSession, session]);
-
+    setDemoSession(null);
+    try { window.localStorage.removeItem(DEMO_SESSION_KEY); } catch { /* In-memory sign-out still completes. */ }
+  }, []);
   useEffect(() => {
-    let active = true;
-    restoreSession()
-      .then((value) => { if (active) acceptSession(value); })
-      .catch(() => { if (active) setSession(null); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [acceptSession]);
-
-  useEffect(() => {
-    if (!session) return;
-    const remaining = Math.max(0, new Date(session.expiresAt).getTime() - Date.now() - 30_000);
     const timer = window.setTimeout(() => {
-      refreshSession().then(acceptSession).catch(() => {
-        setSession(null);
-        setError("Your session expired. Sign in again to continue.");
-      });
-    }, remaining);
+      if (demoModeEnabled) {
+        try {
+          const stored = window.localStorage.getItem(DEMO_SESSION_KEY);
+          if (stored) {
+            const value: unknown = JSON.parse(stored);
+            if (isDemoSession(value)) setDemoSession(value);
+            else window.localStorage.removeItem(DEMO_SESSION_KEY);
+          }
+        } catch { try { window.localStorage.removeItem(DEMO_SESSION_KEY); } catch { /* Storage may be unavailable. */ } }
+      }
+      setLoading(false);
+    }, 0);
     return () => window.clearTimeout(timer);
-  }, [session, acceptSession]);
-
-  const value = useMemo(() => ({ session, loading, error, signIn, signOut, switchGym }), [session, loading, error, signIn, signOut, switchGym]);
+  }, []);
+  const value = useMemo(() => ({ session: null, demoSession, loading, error, signIn, startDemoSession, signOut }), [demoSession, loading, error, signIn, startDemoSession, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
-
 export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
   if (!context) throw new Error("useAuth must be used within AuthProvider.");

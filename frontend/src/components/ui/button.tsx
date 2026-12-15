@@ -6,7 +6,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 export function Button({ className = "", variant = "primary", ...props }: ButtonProps) {
   const variantClasses = variant === "primary"
-    ? "bg-accent text-white hover:bg-accent-dark focus-visible:outline-accent"
+    ? "bg-[#17211b] text-white hover:bg-[#29372d] focus-visible:outline-accent"
     : "border border-line bg-white text-foreground hover:bg-accent-soft focus-visible:outline-accent";
 
   return (
